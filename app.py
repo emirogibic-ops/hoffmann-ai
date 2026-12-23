@@ -7,7 +7,7 @@ import re
 st.set_page_config(page_title="Hoffmann Group AI - TK Prodaja", page_icon="🛠️", layout="wide")
 
 st.title("🛠️ Hoffmann Group AI – Brze ponude i ekvivalenti")
-st.markdown("Učitaj cjenik, unesi upit kupca ili konkurentske šifre i dobij tačan prijedlog iz baze.")
+st.markdown("Učitaj cjenik, unesi upit kupca (na našem ili njemačkom jeziku) i dobij tačan prijedlog iz baze.")
 
 with st.sidebar:
     st.header("1. Podešavanja")
@@ -16,7 +16,7 @@ with st.sidebar:
     st.header("2. Učitaj cjenik (Excel/CSV)")
     uploaded_file = st.file_uploader("Odaberi fajl cjenika", type=["xlsx", "xls", "csv"])
     
-    st.info("💡 Savjet: Za najbolju brzinu, cjenik treba imati kolone za Šifru, Naziv/Opis i Cijenu.")
+    st.info("💡 Aplikacija automatski prevodi tvoj upit na njemački kako bi pronašla tačne artikle u Hoffmann bazi.")
 
 @st.cache_data
 def load_data(file):
@@ -36,13 +36,18 @@ if uploaded_file is not None:
         st.dataframe(df.head(5))
         
     cols = df.columns.tolist()
+    
+    idx_sifra = cols.index('profine') if 'profine' in cols else 0
+    idx_opis = cols.index('Unnamed: 2') if 'Unnamed: 2' in cols else min(1, len(cols)-1)
+    idx_cijena = cols.index('Cat57 Net') if 'Cat57 Net' in cols else min(2, len(cols)-1)
+
     col1, col2, col3 = st.columns(3)
     with col1:
-        col_sifra = st.selectbox("Koja kolona je ŠIFRA artikla?", cols, index=0)
+        col_sifra = st.selectbox("Koja kolona je ŠIFRA artikla?", cols, index=idx_sifra)
     with col2:
-        col_opis = st.selectbox("Koja kolona je NAZIV / TEHNIČKI OPIS?", cols, index=min(1, len(cols)-1))
+        col_opis = st.selectbox("Koja kolona je NAZIV / TEHNIČKI OPIS?", cols, index=idx_opis)
     with col3:
-        col_cijena = st.selectbox("Koja kolona je CIJENA?", cols, index=min(2, len(cols)-1))
+        col_cijena = st.selectbox("Koja kolona je CIJENA?", cols, index=idx_cijena)
 
     st.divider()
 
@@ -56,9 +61,9 @@ if uploaded_file is not None:
     )
     
     user_query = st.text_area(
-        "Nalijepi tekst emaila, listu alata od konkurencije (npr. Sandvik, Seco, Walter, Gühring, Würth) ili tehnički opis:",
+        "Nalijepi tekst emaila, listu alata od konkurencije ili tehnički opis (piši slobodno na našem jeziku):",
         height=150,
-        placeholder="Primjer: Kupac traži zamjenu za Gühring svrdlo fi 8.5, 5xD, unutrašnje hlađenje, za obradu čelika C45. Treba mu 10 komada..."
+        placeholder="Primjer: Treba mi Holex Pro Tap ureznik M8, ili glodalo za čelik fi 12..."
     )
     
     rabat = st.number_input("Dodatni rabat za kupca (%):", min_value=0.0, max_value=50.0, value=0.0, step=1.0)
@@ -69,46 +74,61 @@ if uploaded_file is not None:
         elif not user_query.strip():
             st.warning("⚠️ Unesi upit kupca prije pokretanja.")
         else:
-            with st.spinner("Pretražujem cjenik i analiziram tehničke specifikacije..."):
-                keywords = [w.lower() for w in re.findall(r'\w+', user_query) if len(w) > 1]
-                
-                df['combined_search'] = df[col_sifra].astype(str) + " " + df[col_opis].astype(str)
-                df['match_score'] = df['combined_search'].str.lower().apply(
-                    lambda x: sum(1 for kw in keywords if kw in x)
-                )
-                
-                filtered_df = df.sort_values(by='match_score', ascending=False).head(80)
-                catalog_context = filtered_df[[col_sifra, col_opis, col_cijena]].to_string(index=False)
-
-                prompt = f"""
-                Ti si vrhunski prodajni inženjer u kompaniji Hoffmann Group (zadužen za Tuzlanski kanton).
-                Tvoj zadatak je da pomogneš prodajnom predstavniku da pobijedi konkurenciju, uštedi vrijeme i pošalje 100% tačnu ponudu.
-
-                NAČIN RADA: {mode}
-                UPIT KUPCA:
-                {user_query}
-
-                DOSTUPNI ARTIKLI IZ CJENIKA (ISKLJUČIVO OVE ŠIFRE SMIJEŠ KORISTITI):
-                {catalog_context}
-
-                PRAVILA:
-                1. NIKADA ne izmišljaj šifre artikala. Koristi SAMO šifre koje se nalaze u gornjoj listi iz cjenika. Ako neki artikal nije na listi, jasno napiši da ga treba provjeriti u punom eShopu.
-                2. Ako postoje i GARANT i HOLEX opcije, obavezno ponudi obje:
-                   - **HOLEX** kao cjenovno konkurentnu opciju (za borbu protiv jeftinijih dobavljača).
-                   - **GARANT** kao premium opciju (duži vijek trajanja, veći parametri rezanja, niža cijena po komadu obratka).
-                3. Za svaki predloženi artikal navedi: Tačnu šifru, Naziv, Jediničnu cijenu iz cjenika, Cijenu sa rabatom od {rabat}%, i kratko prodajno/tehničko objašnjenje zašto je to pravi izbor za kupca.
-                4. Na kraju predloži 1-2 povezana artikla (upsell - npr. odgovarajući prihvat, steznu čauru, mjerni alat) iz iste liste ako postoje, kako bi se povećala vrijednost ponude.
-                5. Odgovor napiši jasno, pregledno u tabelama, na našem jeziku, spremno da prodavac može odmah iskoristiti u razgovoru ili ponudi.
-                """
-
+            with st.spinner("Prevodi upit na njemački, pretražuje 228.000+ artikala i priprema ponudu..."):
                 try:
                     client = genai.Client(api_key=api_key)
+                    
+                    kw_prompt = f"""
+                    Izvuci najvažnije tehničke ključne riječi, brendove i dimenzije za pretragu njemačkog Hoffmann Group kataloga (GARANT/HOLEX) iz sljedećeg upita.
+                    Vrati SAMO listu ključnih riječi na njemačkom i originalnom jeziku odvojenu razmacima (bez objašnjenja, bez zareza).
+                    Primjer: za "Holex pro tap ureznik M8" vrati: Holex Pro Tap Gewindebohrer M8
+                    Upit: {user_query}
+                    """
+                    kw_response = client.models.generate_content(
+                        model='gemini-3.5-flash-lite',
+                        contents=kw_prompt
+                    )
+                    search_terms = kw_response.text.strip()
+                    
+                    keywords = [w.lower() for w in re.findall(r'\w+', search_terms + " " + user_query) if len(w) > 1]
+                    keywords = list(set(keywords))
+                    
+                    df['combined_search'] = df[col_sifra].astype(str) + " " + df[col_opis].astype(str)
+                    df['match_score'] = df['combined_search'].str.lower().apply(
+                        lambda x: sum(1 for kw in keywords if kw in x)
+                    )
+                    
+                    filtered_df = df.sort_values(by='match_score', ascending=False).head(80)
+                    catalog_context = filtered_df[[col_sifra, col_opis, col_cijena]].to_string(index=False)
+
+                    prompt = f"""
+                    Ti si vrhunski prodajni inženjer u kompaniji Hoffmann Group (zadužen za Tuzlanski kanton).
+                    Baza artikala je na njemačkom jeziku, a ti odgovaraš na našem jeziku.
+
+                    NAČIN RADA: {mode}
+                    UPIT KUPCA:
+                    {user_query}
+
+                    DOSTUPNI ARTIKLI IZ CJENIKA (ISKLJUČIVO OVE ŠIFRE SMIJEŠ KORISTITI):
+                    {catalog_context}
+
+                    PRAVILA:
+                    1. NIKADA ne izmišljaj šifre artikala. Koristi SAMO šifre iz gornje liste. Prevedi njemački naziv artikla na naš jezik u objašnjenju, ali zadrži tačnu šifru.
+                    2. Ako postoje i GARANT i HOLEX opcije, obavezno ponudi obje:
+                       - **HOLEX** kao cjenovno konkurentnu opciju (za borbu protiv jeftinijih dobavljača).
+                       - **GARANT** kao premium opciju (duži vijek trajanja, veći parametri rezanja, niža cijena po komadu obratka).
+                    3. Za svaki predloženi artikal navedi: Tačnu šifru, Naziv (preveden + original), Neto cijenu iz cjenika, Cijenu sa dodatnim rabatom od {rabat}%, i kratko prodajno/tehničko objašnjenje.
+                    4. Na kraju predloži 1-2 povezana artikla (upsell - prihvat, stezna čaura, mjerni alat) iz iste liste ako postoje.
+                    5. Odgovor napiši pregledno u tabelama, spreman za slanje kupcu ili razgovor.
+                    """
+
                     response = client.models.generate_content(
-                        model='gemini-2.5-flash',
+                        model='gemini-3.5-flash-lite',
                         contents=prompt
                     )
                     
                     st.subheader("📊 AI Preporuka i kalkulacija")
+                    st.caption(f"🔍 Korištene ključne riječi za pretragu baze: `{search_terms}`")
                     st.markdown(response.text)
                     
                     st.subheader("📑 Filtrirane stavke iz cjenika (za brzi Excel izvoz)")
